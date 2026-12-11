@@ -66,6 +66,33 @@ describe('Searching from a determinized decision', () => {
         expect(decisionsAfter(data, new SetupCompleteResponseMessage('basic-creature', []))).to.deep.equal([ 'setup-complete' ]);
     });
 
+    it('deals a Basic creature to a player who has yet to set up', () => {
+        const manySupporters = new MockCardRepository({
+            supporters: new Map(Array.from({ length: 60 }, (_, i) => [ `filler-${i}`, { templateId: `filler-${i}`, name: `Filler ${i}`, effects: [] }])),
+        });
+        const data = reachDecision(() => new SetupCompleteResponseMessage('basic-creature', []), () => true);
+        const determinization = createGameAdapterConfig(manySupporters).determinization;
+
+        for (let i = 0; i < 20; i++) {
+            const state = determinization.determinize(data) as unknown as { hand: { type: string }[][] };
+            expect(state.hand[1].some(card => card.type === 'creature')).to.equal(true);
+        }
+    });
+
+    it('asks for a selection the searched action raises before another action', () => {
+        const data = reachDecision(
+            () => new PlayCardResponseMessage('switch-choice', 'supporter'),
+            () => true,
+            StateBuilder.createActionPhaseState(StateBuilder.combine(
+                StateBuilder.withCreatures(0, 'basic-creature', [ 'basic-creature', 'basic-creature' ]),
+                StateBuilder.withCreatures(1, 'basic-creature'),
+                StateBuilder.withHand(0, [{ templateId: 'switch-choice', type: 'supporter' }]),
+            )),
+        );
+
+        expect(decisionsAfter(data, new PlayCardResponseMessage('switch-choice', 'supporter'))).to.deep.equal([ 'select-choice-response' ]);
+    });
+
     it('asks for the rest of a selection chain before another action', () => {
         const data = reachDecision(
             () => new PlayCardResponseMessage('switch-choice', 'supporter'),
