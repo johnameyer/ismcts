@@ -8,6 +8,23 @@ import { FieldCard } from '@cards-ts/pocket-tcg/dist/controllers/field-controlle
 import { Determinization } from '../../adapter-config.js';
 
 /**
+ * The state machine position to resume from once the awaited response has been applied.
+ *
+ * GameStateController.getFor() returns undefined, so handlerData doesn't say where the real game is,
+ * and leaving the state unset would replay setup from the start. Resuming anywhere other than where
+ * the decision was asked skips whatever is outstanding: the action loop run during setup has no
+ * creatures to act with, and run during a selection it offers turn actions mid-effect.
+ */
+export function getResumeState(handlerData: HandlerData): ControllerState<Controllers>['state'] {
+    const resumeState = !handlerData.setup.playersReady.every(ready => ready)
+        ? 'AFTER_EACH_SETUPLOOP'
+        : handlerData.turnState.pendingSelection
+            ? 'ACTIONLOOP_AFTER_EACH_PENDINGSELECTIONLOOP'
+            : 'ACTIONLOOP_IF_NOT_CHECKPENDINGSELECTIONS';
+    return resumeState as unknown as ControllerState<Controllers>['state'];
+}
+
+/**
  * Pocket-TCG specific implementation of Determinization
  * Determinizes opponent deck and hand based on visible cards and meta patterns
  */
@@ -47,17 +64,7 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
 
         const result = {
             ...handlerDataAsState,
-            /*
-             * GameStateController.getFor() returns undefined, so handlerData.state is always undefined.
-             * If we pass undefined, initializeControllers falls back to initialState() = START_GAME,
-             * which causes resume() to replay the setup phase mid-game (calling handleSetup, overwriting
-             * the active card, and corrupting energy/effect maps).
-             *
-             * Using ACTIONLOOP_IF_NOT_CHECKPENDINGSELECTIONS matches the state after merge() has already
-             * processed an action's effects, so resume() correctly handles post-action transitions
-             * (knockouts, selecting new active, etc.) without re-running setup.
-             */
-            state: 'ACTIONLOOP_IF_NOT_CHECKPENDINGSELECTIONS' as unknown as ControllerState<Controllers>['state'],
+            state: getResumeState(handlerData),
             deck: [ player0Cards.deck, player1Cards.deck ],
             hand: [ player0Cards.hand, player1Cards.hand ],
             data: Array.isArray(handlerDataAsState.data) ? handlerDataAsState.data : [ handlerDataAsState.data ],
