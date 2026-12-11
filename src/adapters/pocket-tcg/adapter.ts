@@ -19,6 +19,7 @@ import { PocketTCGActionsGenerator } from './actions-generator.js';
 import {
     createPocketTCGDriverFactory,
 } from './actions-generator.js';
+import { getResumeState } from './determinization.js';
 import { PocketTCGDeterminization, getTimeoutReward, isGameEnded, getRewardForPlayer } from './index.js';
 
 const COIN_FLIP_AMOUNT_TYPE = 'coin-flip';
@@ -76,7 +77,7 @@ export function createPocketTCGAdapterConfig(cardRepository: CardRepository): Ga
             
             const result: Partial<ControllerState<Controllers>> = {
                 ...handlerData,
-                state: ((handlerData as unknown as Record<string, unknown>).state ?? 'ACTIONLOOP_IF_NOT_CHECKPENDINGSELECTIONS') as unknown as ControllerState<Controllers>['state'],
+                state: getResumeState(handlerData),
                 data: Array.isArray(handlerData.data) ? handlerData.data : [ handlerData.data ],
                 hand,
                 deck: reconstructDeckState(handlerData, placeholderTemplateId, placeholderType),
