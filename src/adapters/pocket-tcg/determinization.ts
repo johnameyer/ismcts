@@ -20,7 +20,7 @@ export function getResumeState(handlerData: HandlerData): ControllerState<Contro
         ? 'AFTER_EACH_SETUPLOOP'
         : handlerData.turnState.pendingSelection
             ? 'ACTIONLOOP_AFTER_EACH_PENDINGSELECTIONLOOP'
-            : 'ACTIONLOOP_IF_NOT_CHECKPENDINGSELECTIONS';
+            : 'ACTIONLOOP_CHECK_CHECKPENDINGSELECTIONS';
     return resumeState as unknown as ControllerState<Controllers>['state'];
 }
 
@@ -138,6 +138,9 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         const smartCards = this.inferSmartOpponentCards(handlerData, playerIndex, seenCards);
         const possibleCards = smartCards.length > 0 ? smartCards : this.inferRemainingCards(seenCards);
         const shuffledCards = this.buildCardIdsForCount(possibleCards, handSize + deckSize, seenCards);
+        if (!handlerData.setup.playersReady[playerIndex]) {
+            this.dealBasicCreature(shuffledCards, handSize);
+        }
         
         // Split randomly between hand and deck based on known hand size
         const handCardIds = shuffledCards.slice(0, handSize);
@@ -150,6 +153,25 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         ).filter((card): card is GameCard => card !== null);
         
         return { hand, deck };
+    }
+
+    /**
+     * An opening hand always holds a Basic creature, without which the player couldn't set up.
+     * Moves one into the hand (the first handSize cards), adding one if none were inferred.
+     */
+    private dealBasicCreature(cardIds: string[], handSize: number): void {
+        const basicIds = new Set(this.cardRepository.getAllCreatureIds().filter(id => !this.cardRepository.getCreature(id).previousStageName));
+        if (cardIds.slice(0, handSize).some(id => basicIds.has(id))) {
+            return;
+        }
+
+        const inDeck = cardIds.findIndex(id => basicIds.has(id));
+        if (inDeck >= 0) {
+            [ cardIds[0], cardIds[inDeck] ] = [ cardIds[inDeck], cardIds[0] ];
+        } else {
+            const pool = Array.from(basicIds);
+            cardIds[0] = pool[Math.floor(Math.random() * pool.length)];
+        }
     }
 
     /**
