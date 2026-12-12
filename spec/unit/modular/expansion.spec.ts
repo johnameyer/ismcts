@@ -48,8 +48,9 @@ describe('ISMCTSExpansion Scenarios', () => {
         const waitingState = createWaitingGameStateForMCTS((state) => {
             StateBuilder.withCreatures(0, 'basic-creature')(state);
             StateBuilder.withCreatures(1, 'basic-creature')(state);
-            state.points[0] = 3; // Game already won
         }, cardRepository);
+        // The engine ends a game that starts with enough points, so the win is applied once paused at a decision
+        waitingState.points[0] = 3;
 
         const node = createNodeWithStats<ResponseMessage>({} as ResponseMessage, 0, undefined, 1, 0, []);
 

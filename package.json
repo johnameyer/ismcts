@@ -15,9 +15,9 @@
     "prepack": "pnpm build"
   },
   "dependencies": {
-    "@cards-ts/core": "github:johnameyer/cards-ts#feature/get-validation-error&path:libs/core",
+    "@cards-ts/core": "github:johnameyer/cards-ts#5f57e4786c297a6d1de0e4348fc8e446b2863454&path:libs/core",
     "@cards-ts/euchre": "^0.8.3",
-    "@cards-ts/pocket-tcg": "github:johnameyer/pocket-tcg"
+    "@cards-ts/pocket-tcg": "github:johnameyer/pocket-tcg#44b5e26fd0c51c0138c4058bdac4ba68a6d008bd"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
