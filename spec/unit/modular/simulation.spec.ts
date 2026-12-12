@@ -312,7 +312,7 @@ describe('ISMCTSSimulation Scenarios', () => {
                 );
 
                 const rewards = [];
-                for (let i = 0; i < 10; i++) {
+                for (let i = 0; i < 50; i++) {
                     const stateCopy = JSON.parse(JSON.stringify(testState));
                     const reward = simulation.simulate(stateCopy, 0);
                     rewards.push(reward);
@@ -778,7 +778,7 @@ describe('Heal Scenario Bug - Simulation Reward Consistency', () => {
         const p1PerspectiveResults: number[] = [];
         const p0PerspectiveResults: number[] = [];
 
-        for (let iteration = 0; iteration < 20; iteration++) {
+        for (let iteration = 0; iteration < 100; iteration++) {
             // Deep copy to avoid state mutation
             const stateCopy1 = deepCopyState(healScenarioState);
             const rewardP1 = simulation.simulate(stateCopy1, 1); // P1's perspective

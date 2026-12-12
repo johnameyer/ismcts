@@ -29,6 +29,15 @@ export class GameOutcomeValidator {
          * - Event handling/merging
          */
         if (player0Points === player1Points) {
+            // A player left without creatures loses regardless of points
+            const [ player0Creatures, player1Creatures ] = state.field.creatures;
+            if (player0Creatures.length === 0 && player1Creatures.length > 0) {
+                return { noTie: true, winner: 1, details: `Player 1 wins by elimination with ${player1Points} points vs ${player0Points} points` };
+            }
+            if (player1Creatures.length === 0 && player0Creatures.length > 0) {
+                return { noTie: true, winner: 0, details: `Player 0 wins by elimination with ${player0Points} points vs ${player1Points} points` };
+            }
+
             return {
                 noTie: false,
                 details: `BUG DETECTED: Tie game with both players at ${player0Points} points (should never happen with these cards)`,
