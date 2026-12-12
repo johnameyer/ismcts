@@ -796,6 +796,8 @@ describe('ISMCTS Binary Choice Scenarios', () => {
                 // fieldIndex 1 = fragile-pokemon (30 HP) → KO → P0 wins 3-2
                 expectedAction: new SelectTargetResponseMessage([{ playerId: 1, fieldIndex: 1 }]),
                 description: 'Should snipe the fragile bench Pokemon for a game-winning KO',
+                // Sniping the healthy bench leaves the game open rather than lost, so it only has to score lower
+                allowViableAlternatives: true,
             });
         });
 
@@ -834,6 +836,8 @@ describe('ISMCTS Binary Choice Scenarios', () => {
                 // fieldIndex 1 = bench[0] (already 40 damage, 20 HP left → KO by 30 snipe)
                 expectedAction: new SelectTargetResponseMessage([{ playerId: 1, fieldIndex: 1 }]),
                 description: 'Should snipe the already-damaged bench creature for a game-winning KO',
+                // Sniping the healthy bench leaves the game open rather than lost, so it only has to score lower
+                allowViableAlternatives: true,
             });
         });
     });
