@@ -5,6 +5,7 @@ import type { Controllers } from '@cards-ts/pocket-tcg/dist/controllers/controll
 import { ControllerState } from '@cards-ts/core';
 import { getCurrentTemplateId } from '@cards-ts/pocket-tcg/dist/utils/field-card-utils.js';
 import { FieldCard } from '@cards-ts/pocket-tcg/dist/controllers/field-controller.js';
+import { isPendingCardSelection } from '@cards-ts/pocket-tcg/dist/effects/pending-selection-types.js';
 import { Determinization } from '../../adapter-config.js';
 
 /**
@@ -35,6 +36,7 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         
         const player0Cards = ourPlayerIndex === 0 ? ourCards : opponentCards;
         const player1Cards = ourPlayerIndex === 1 ? ourCards : opponentCards;
+        this.restoreSelectableCards(handlerData, [ player0Cards, player1Cards ]);
 
         /*
          * Return new state with determinized decks and hands, preserving all other properties
@@ -74,9 +76,12 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
 
         const currentHand = handData.hand;
         
-        // For ourselves, we know exactly what's in our hand
-        const hand = currentHand.map((card, index) => this.createGameCard(card.templateId, `hand-${playerIndex}-${index}`),
-        ).filter((card): card is GameCard => card !== null);
+        /*
+         * We know exactly what's in our hand, including each card's real instanceId. Keep them: a pending
+         * selection or a later response names hand cards by instanceId, so renaming them would leave the
+         * game unable to find the chosen card.
+         */
+        const hand = currentHand.map(card => ({ ...card }));
         
         // For deck, only count field + discard as "seen" (NOT our hand, since we know it)
         const seenCardsExcludingHand = this.getSeenCardsExcludingHand(handlerData, playerIndex);
@@ -143,6 +148,35 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         ).filter((card): card is GameCard => card !== null);
         
         return { hand, deck };
+    }
+
+    /**
+     * A pending card selection shows the chooser the cards it can pick, by instanceId, even when they sit in a
+     * hidden zone: an opponent's revealed hand, or a deck being searched. Those cards are known, so put each
+     * one back into its zone in place of a guessed card (one of the same template when there is one), keeping
+     * the zone's size. Otherwise the selected instanceId would not exist in the determinized game.
+     */
+    private restoreSelectableCards(handlerData: HandlerData, cards: { deck: GameCard[], hand: GameCard[] }[]): void {
+        const selection = handlerData.turnState.pendingSelection;
+        if (!selection || !isPendingCardSelection(selection) || selection.location === 'discard') {
+            return;
+        }
+        const zone = cards[selection.ownerId][selection.location];
+        const known = new Set(selection.availableCards.map(card => card.instanceId));
+        for (const card of selection.availableCards) {
+            if (zone.some(existing => existing.instanceId === card.instanceId)) {
+                continue;
+            }
+            const guesses = zone
+                .map((existing, index) => ({ existing, index }))
+                .filter(({ existing }) => !known.has(existing.instanceId));
+            if (guesses.length === 0) {
+                zone.push({ ...card });
+                continue;
+            }
+            const replaced = guesses.find(({ existing }) => existing.templateId === card.templateId) ?? guesses[0];
+            zone[replaced.index] = { ...card };
+        }
     }
 
     /**
