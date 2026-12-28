@@ -549,7 +549,9 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
             return [];
         }
         const cardIds = cards.map(c => c.templateId);
-        return selectionSizes(pending.minCount ?? count, Math.min(pending.maxCount ?? count, cardIds.length))
+        // Optional in older engine versions; both default to count.
+        const { minCount, maxCount } = pending as { minCount?: number, maxCount?: number };
+        return selectionSizes(minCount ?? count, Math.min(maxCount ?? count, cardIds.length))
             .flatMap(size => this.generateCombinations(cardIds, size))
             .map(combo => new SelectCardResponseMessage(combo));
     }
