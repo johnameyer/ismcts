@@ -33,6 +33,7 @@ export class PocketTCGHandler extends GameHandler {
             'retreat-response',
             'attach-energy-response',
             'use-ability-response',
+            'use-stadium-response',
             'end-turn-response',
         ] as const;
 

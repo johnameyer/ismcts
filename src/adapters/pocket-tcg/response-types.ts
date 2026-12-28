@@ -6,6 +6,7 @@ export const MAIN_ACTION_RESPONSE_TYPES = [
     'attack-response',
     'retreat-response',
     'use-ability-response',
+    'use-stadium-response',
     'attach-energy-response',
     'end-turn-response',
 ] as const satisfies readonly (ResponseMessage['type'])[];
