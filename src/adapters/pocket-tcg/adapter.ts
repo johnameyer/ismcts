@@ -76,6 +76,7 @@ export function createPocketTCGAdapterConfig(cardRepository: CardRepository): Ga
                 data: Array.isArray(handlerData.data) ? handlerData.data : [ handlerData.data ],
                 hand,
                 deck: reconstructDeckState(handlerData, placeholderTemplateId, placeholderType),
+                cardInstances: reconstructCardInstanceState(handlerData),
                 players: undefined,
             };
             
@@ -120,6 +121,37 @@ export function createPocketTCGAdapterConfig(cardRepository: CardRepository): Ga
  * This maintains information asymmetry: we know HOW MANY cards are left, but not which ones.
  * @param handlerData - HandlerData containing deck.sizes (public knowledge)
  */
+const MINTED_INSTANCE_ID = /^card-(\d+)$/;
+
+/**
+ * Handlers see nothing of the card instance ledger, so rebuild one that can mint cards (rental cards and other
+ * created cards) without reusing an instance id already visible in play. The ledger of created cards is hidden
+ * information and starts empty.
+ */
+function reconstructCardInstanceState(handlerData: HandlerData): ControllerState<Controllers>['cardInstances'] {
+    let highest = 0;
+    const visit = (value: unknown): void => {
+        if (Array.isArray(value)) {
+            value.forEach(visit);
+        } else if (value && typeof value === 'object') {
+            for (const [ key, nested ] of Object.entries(value)) {
+                if (key === 'instanceId' && typeof nested === 'string') {
+                    const match = MINTED_INSTANCE_ID.exec(nested);
+                    if (match) {
+                        highest = Math.max(highest, Number(match[1]));
+                    }
+                } else {
+                    visit(nested);
+                }
+            }
+        }
+    };
+    for (const zone of [ handlerData.hand, handlerData.field, handlerData.discard, handlerData.tools, handlerData.stadium ]) {
+        visit(zone);
+    }
+    return { nextInstanceId: highest + 1, created: [] };
+}
+
 function reconstructDeckState(handlerData: HandlerData, placeholderTemplateId: string, placeholderType: GameCard['type']): Array<Array<GameCard>> {
     const { sizes } = handlerData.deck;
 
