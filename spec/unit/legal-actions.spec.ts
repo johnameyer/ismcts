@@ -437,7 +437,7 @@ describe('LegalActionsGenerator', () => {
             expect(playCardActions.length).to.be.greaterThan(0, 'Should generate creature play actions');
             
             const creatureActions = playCardActions.filter(a => (a).cardType === 'creature');
-            expect(creatureActions.length).to.equal(2, 'Should generate actions for both creatures in hand');
+            expect(creatureActions.length).to.equal(1, 'Two copies of one creature in hand are one play');
         });
 
         it('should generate supporter actions when available', () => {
