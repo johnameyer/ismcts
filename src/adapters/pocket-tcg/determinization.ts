@@ -8,15 +8,24 @@ import { FieldCard } from '@cards-ts/pocket-tcg/dist/controllers/field-controlle
 import { isPendingCardSelection } from '@cards-ts/pocket-tcg/dist/effects/pending-selection-types.js';
 import { Determinization } from '../../adapter-config.js';
 
+/** A known deck list the opponent might be playing: card template ids with counts, and its energy types. */
+export type MetaDeck = {
+    readonly cards: Readonly<Record<string, number>>;
+    readonly energyTypes?: readonly string[];
+};
+
 /**
- * Pocket-TCG specific implementation of Determinization
- * Determinizes opponent deck and hand based on visible cards and meta patterns
+ * Pocket-TCG specific implementation of Determinization.
+ *
+ * Our own hand is known, and our remaining deck is our deck list less every card of ours we can see. The
+ * opponent's hand and deck are drawn from the known deck list (meta deck) that best matches the cards and
+ * energy types they have shown; their real list is hidden and never read.
  */
 export class PocketTCGDeterminization implements Determinization<Controllers> {
-    private metaDecks: Record<string, Record<string, number>>;
+    private readonly metaDeckLists: { cards: string[], energyTypes?: readonly string[] }[];
 
-    constructor(private cardRepository: CardRepository, metaDecks?: Record<string, Record<string, number>>) {
-        this.metaDecks = metaDecks || {};
+    constructor(private cardRepository: CardRepository, metaDecks?: Readonly<Record<string, MetaDeck>>) {
+        this.metaDeckLists = Object.values(metaDecks ?? {}).map(deck => ({ cards: expandCounts(deck.cards), energyTypes: deck.energyTypes }));
     }
 
     /**
@@ -83,11 +92,19 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
          */
         const hand = currentHand.map(card => ({ ...card }));
         
-        // For deck, only count field + discard as "seen" (NOT our hand, since we know it)
-        const seenCardsExcludingHand = this.getSeenCardsExcludingHand(handlerData, playerIndex);
         const targetDeckSize = handlerData.deck.sizes[playerIndex];
-        const remainingCards = this.inferRemainingCards(seenCardsExcludingHand);
-        const deckCardIds = this.buildCardIdsForCount(remainingCards, targetDeckSize, seenCardsExcludingHand);
+        // We know our own deck list: what's left in the deck is that list less every card of ours we can see.
+        const ourList = handlerData.params.initialDecks?.[playerIndex] ?? [];
+        let deckCardIds: string[];
+        if (ourList.length > 0) {
+            const visible = [ ...hand.map(card => card.templateId), ...this.getVisibleCards(handlerData, playerIndex) ];
+            deckCardIds = fitToCount(this.shuffleArray(subtractCards(ourList, visible)), targetDeckSize, ourList);
+        } else {
+            // For deck, only count field + discard as "seen" (NOT our hand, since we know it)
+            const seenCardsExcludingHand = this.getSeenCardsExcludingHand(handlerData, playerIndex);
+            const remainingCards = this.inferRemainingCards(seenCardsExcludingHand);
+            deckCardIds = this.buildCardIdsForCount(remainingCards, targetDeckSize, seenCardsExcludingHand);
+        }
         
         const deck = deckCardIds.map((templateId, index) => this.createGameCard(templateId, `deck-${playerIndex}-${index}`),
         ).filter((card): card is GameCard => card !== null);
@@ -129,13 +146,21 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         const handSize = handlerData.hand.sizes[playerIndex];
         const deckSize = handlerData.deck.sizes[playerIndex];
         
-        // Get all possible cards that could be in opponent's hand/deck
-        const seenCards = this.getSeenCards(handlerData, playerIndex);
-        
-        // Try smart determinization based on energy attachments if we have seen creatures
-        const smartCards = this.inferSmartOpponentCards(handlerData, playerIndex, seenCards);
-        const possibleCards = smartCards.length > 0 ? smartCards : this.inferRemainingCards(seenCards);
-        const shuffledCards = this.buildCardIdsForCount(possibleCards, handSize + deckSize, seenCards);
+        let shuffledCards: string[];
+        if (this.metaDeckLists.length > 0) {
+            // Recognise the archetype: draw the unseen cards from the known list that best fits what they've shown.
+            const visible = this.getVisibleCards(handlerData, playerIndex);
+            const list = this.pickMetaDeck(visible, handlerData.energy.availableTypes[playerIndex] ?? []);
+            shuffledCards = fitToCount(this.shuffleArray(subtractCards(list, visible)), handSize + deckSize, list);
+        } else {
+            // Get all possible cards that could be in opponent's hand/deck
+            const seenCards = this.getSeenCards(handlerData, playerIndex);
+
+            // Try smart determinization based on energy attachments if we have seen creatures
+            const smartCards = this.inferSmartOpponentCards(handlerData, playerIndex, seenCards);
+            const possibleCards = smartCards.length > 0 ? smartCards : this.inferRemainingCards(seenCards);
+            shuffledCards = this.buildCardIdsForCount(possibleCards, handSize + deckSize, seenCards);
+        }
         
         // Split randomly between hand and deck based on known hand size
         const handCardIds = shuffledCards.slice(0, handSize);
@@ -200,6 +225,57 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
     }
 
     /**
+     * Every card of a player's that anyone can see, as template ids: each card of every evolution stack on
+     * their field, the tools attached there, their discard pile, and the stadium in play if it is theirs.
+     */
+    public getVisibleCards(handlerData: HandlerData, playerIndex: number): string[] {
+        const field = handlerData.field.creatures[playerIndex];
+        const fieldIds = new Set(field.map(card => card.fieldInstanceId));
+        const visible = field.flatMap(card => card.evolutionStack.map(stage => stage.templateId));
+        for (const [ fieldInstanceId, tool ] of Object.entries(handlerData.tools.attachedTools)) {
+            if (fieldIds.has(fieldInstanceId)) {
+                visible.push(tool.templateId);
+            }
+        }
+        visible.push(...handlerData.discard[playerIndex].map(card => card.templateId));
+        const stadium = handlerData.stadium.activeStadium;
+        if (stadium?.owner === playerIndex) {
+            visible.push(stadium.templateId);
+        }
+        return visible;
+    }
+
+    /**
+     * The meta deck list that best explains the cards and energy types a player has shown, picking at random
+     * between equally good fits so that determinizations spread over the plausible archetypes. A list scores a
+     * point for each shown card it holds a copy of and loses one for each it can't account for; matching energy
+     * types breaks ties between lists that fit the cards equally.
+     */
+    private pickMetaDeck(visible: string[], energyTypes: readonly string[]): string[] {
+        const shown = countCards(visible);
+        let best: string[][] = [];
+        let bestScore = -Infinity;
+        for (const deck of this.metaDeckLists) {
+            const counts = countCards(deck.cards);
+            let score = 0;
+            for (const [ templateId, count ] of shown) {
+                const held = Math.min(count, counts.get(templateId) ?? 0);
+                score += held - (count - held);
+            }
+            if (energyTypes.length > 0 && deck.energyTypes && sameMembers(deck.energyTypes, energyTypes)) {
+                score += 0.5;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = [ deck.cards ];
+            } else if (score === bestScore) {
+                best.push(deck.cards);
+            }
+        }
+        return best[Math.floor(Math.random() * best.length)];
+    }
+
+    /**
      * Gets all cards seen for a player (played + discarded + in hand for ourselves)
      */
     public getSeenCards(handlerData: HandlerData, playerIndex: number): string[] {
@@ -237,10 +313,10 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
      * Infers what cards could still be in the deck
      */
     public inferRemainingCards(seenCards: string[]): string[] {
-        // Use meta inference if we have few observations, otherwise use seen-based calculation
+        // Without meta decks there is nothing to infer from with only a few observations.
         if (seenCards.length < 3) {
-            return this.inferFromMeta(seenCards);
-        } 
+            return [];
+        }
         return this.calculateRemainingFromSeen(seenCards);
         
     }
@@ -266,50 +342,6 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         }
         
         return remaining;
-    }
-
-    /**
-     * Infers cards from meta deck patterns
-     */
-    public inferFromMeta(seenCards: string[]): string[] {
-        const matchingDeck = this.findBestMetaMatch(seenCards);
-        if (!matchingDeck) {
-            return []; 
-        }
-        
-        const inferred: string[] = [];
-        for (const [ cardId, count ] of Object.entries(matchingDeck)) {
-            const seenCount = seenCards.filter(c => c === cardId).length;
-            const remaining = Math.max(0, count - seenCount);
-            for (let i = 0; i < remaining; i++) {
-                inferred.push(cardId);
-            }
-        }
-        return inferred;
-    }
-
-    /**
-     * Finds the best matching meta deck based on seen cards
-     */
-    public findBestMetaMatch(seenCards: string[]): Record<string, number> | null {
-        let bestMatch: Record<string, number> | null = null;
-        let bestScore = 0;
-        
-        for (const [ deckName, deckCards ] of Object.entries(this.metaDecks)) {
-            let matches = 0;
-            for (const cardId of seenCards) {
-                if (deckCards[cardId]) {
-                    matches++; 
-                }
-            }
-            
-            if (matches > bestScore) {
-                bestScore = matches;
-                bestMatch = deckCards;
-            }
-        }
-        
-        return bestScore > 0 ? bestMatch : null;
     }
 
     /**
@@ -583,4 +615,45 @@ export class PocketTCGDeterminization implements Determinization<Controllers> {
         
         return result;
     }
+}
+
+function expandCounts(counts: Readonly<Record<string, number>>): string[] {
+    return Object.entries(counts).flatMap(([ templateId, count ]) => Array<string>(count).fill(templateId));
+}
+
+function countCards(templateIds: readonly string[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const templateId of templateIds) {
+        counts.set(templateId, (counts.get(templateId) ?? 0) + 1);
+    }
+    return counts;
+}
+
+/** The cards of a list left once each removed card takes away one copy (removed cards not in the list are ignored). */
+function subtractCards(list: readonly string[], removed: readonly string[]): string[] {
+    const toRemove = countCards(removed);
+    return list.filter(templateId => {
+        const count = toRemove.get(templateId) ?? 0;
+        if (count === 0) {
+            return true;
+        }
+        toRemove.set(templateId, count - 1);
+        return false;
+    });
+}
+
+/**
+ * Exactly count cards: the first count of cards, or all of them topped up from the list when there are too few
+ * (the visible cards accounted for more copies than the list has, e.g. after a card was copied).
+ */
+function fitToCount(cards: string[], count: number, list: readonly string[]): string[] {
+    const result = cards.slice(0, Math.max(0, count));
+    for (let i = 0; result.length < count && list.length > 0; i++) {
+        result.push(list[i % list.length]);
+    }
+    return result;
+}
+
+function sameMembers(a: readonly string[], b: readonly string[]): boolean {
+    return a.length === b.length && a.every(item => b.includes(item));
 }

@@ -17,7 +17,7 @@ import { PocketTCGActionsGenerator } from './actions-generator.js';
 import {
     createPocketTCGDriverFactory,
 } from './actions-generator.js';
-import { PocketTCGDeterminization, getTimeoutReward, isGameEnded, getRewardForPlayer } from './index.js';
+import { PocketTCGDeterminization, MetaDeck, getTimeoutReward, isGameEnded, getRewardForPlayer } from './index.js';
 
 const COIN_FLIP_AMOUNT_TYPE = 'coin-flip';
 
@@ -31,16 +31,18 @@ const COIN_FLIP_AMOUNT_TYPE = 'coin-flip';
  * - Handler factories that accept pluggable strategies
  * 
  * @param cardRepository - Pocket-TCG specific card metadata
+ * @param options.metaDecks - Known deck lists, by name, that an opponent may be playing; their hidden cards are
+ *                            determinized from the one that best matches what they have shown
  * @returns Complete GameAdapterConfig ready to pass to ISMCTSModular
  */
-export function createPocketTCGAdapterConfig(cardRepository: CardRepository): GameAdapterConfig<ResponseMessage, Controllers> {
+export function createPocketTCGAdapterConfig(cardRepository: CardRepository, options: { metaDecks?: Readonly<Record<string, MetaDeck>> } = {}): GameAdapterConfig<ResponseMessage, Controllers> {
     const config: GameAdapterConfig<ResponseMessage, Controllers> = {
         actionsGenerator: new PocketTCGActionsGenerator(cardRepository),
         driverFactory: createPocketTCGDriverFactory(cardRepository),
         isRoundEnded: (gameState) => isGameEnded(gameState),
         getRoundReward: (gameState, playerIndex) => getRewardForPlayer(gameState, playerIndex),
         getTimeoutReward,
-        determinization: new PocketTCGDeterminization(cardRepository),
+        determinization: new PocketTCGDeterminization(cardRepository, options.metaDecks),
 
         reconstructGameStateForValidation: (handlerData: HandlerData): ControllerState<Controllers> => {
             // HandlerData spreads individual controller properties (tools, field, energy, etc.)
