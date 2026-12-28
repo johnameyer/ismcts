@@ -7,6 +7,7 @@ import { ControllerState, HandlerChain } from '@cards-ts/core';
 import { Controllers } from '@cards-ts/pocket-tcg/dist/controllers/controllers.js';
 import { GameSetup } from '@cards-ts/pocket-tcg/dist/game-setup.js';
 import { gameFactory } from '@cards-ts/pocket-tcg/dist/game-factory.js';
+import { ActionValidator } from '@cards-ts/pocket-tcg/dist/effects/action-validator.js';
 import {
     EvolveResponseMessage,
     AttackResponseMessage,
@@ -15,6 +16,7 @@ import {
     AttachEnergyResponseMessage,
     RetreatResponseMessage,
     UseAbilityResponseMessage,
+    UseStadiumResponseMessage,
     SelectTargetResponseMessage,
     SelectActiveCardResponseMessage,
     SetupCompleteResponseMessage,
@@ -23,7 +25,7 @@ import {
     SelectChoiceResponseMessage,
 } from '@cards-ts/pocket-tcg/dist/messages/response/index.js';
 import { isPendingCardSelection, isPendingEnergySelection, isPendingChoiceSelection } from '@cards-ts/pocket-tcg/dist/effects/pending-selection-types.js';
-import { getCurrentInstanceId, getCurrentTemplateId, getFieldInstanceId } from '@cards-ts/pocket-tcg/dist/utils/field-card-utils.js';
+import { getCurrentTemplateId, getFieldInstanceId } from '@cards-ts/pocket-tcg/dist/utils/field-card-utils.js';
 import { ActionsGenerator, DriverFactory, withDeepCopyWrapper } from '../../adapter-config.js';
 
 /**
@@ -59,7 +61,7 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
         'attack-response': (hd, cp) => this.generateAttackActions(hd, cp),
         'end-turn-response': () => [ new EndTurnResponseMessage() ],
         'evolve-response': (hd, cp) => this.generateEvolutionActions(hd, cp),
-        'use-stadium-response': () => [],
+        'use-stadium-response': (hd, cp) => this.generateStadiumUseActions(hd, cp),
         'select-card-response': (hd) => this.generateSelectCardActions(hd),
         'select-energy-response': (hd) => this.generateSelectEnergyActions(hd),
         'select-choice-response': (hd) => this.generateSelectChoiceActions(hd),
@@ -316,63 +318,30 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
         return actions;
     }
 
+    private generateStadiumUseActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
+        return ActionValidator.canUseStadium(handlerData, this.cardRepository, currentPlayer) ? [ new UseStadiumResponseMessage() ] : [];
+    }
+
     private generateAbilityActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
-        const actions: ResponseMessage[] = [];
-        const activeCreature = handlerData.field.creatures[currentPlayer][0];
-
-        const activeTemplateId = getCurrentTemplateId(activeCreature);
-        const activeInstanceId = getCurrentInstanceId(activeCreature);
-        const creatureData = this.cardRepository.getCreature(activeTemplateId);
-        if (!creatureData.ability) {
-            return actions;
-        }
-
-        const ability = creatureData.ability;
-        // Check if ability can be used (manual trigger and not used this turn)
-        if (ability.trigger.type === 'manual') {
-            const abilityKey = `${activeInstanceId}-0`;
-            const usedThisTurn = handlerData.turnState.usedAbilitiesThisTurn.includes(abilityKey);
-            if (!usedThisTurn) {
-                actions.push(new UseAbilityResponseMessage(0));
-            }
-        }
-
-        return actions;
+        // Any of the player's Pokemon (active or benched) may use its manual ability; the engine's own
+        // check covers the trigger, once-per-turn use and whether the effect can apply.
+        return handlerData.field.creatures[currentPlayer]
+            .map((_creature, position) => position)
+            .filter(position => ActionValidator.canUseAbility(handlerData, this.cardRepository, currentPlayer, position))
+            .map(position => new UseAbilityResponseMessage(position));
     }
 
     private generateRetreatActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
-        const actions: ResponseMessage[] = [];
-
-        // Check if already retreated this turn
         if (handlerData.turnState.retreatedThisTurn) {
-            return actions;
+            return [];
         }
-
-        const activeCreature = handlerData.field.creatures[currentPlayer][0];
-
-        if (handlerData.field.creatures[currentPlayer].length <= 1) {
-            return actions;
-        }
-
-        const activeTemplateId = getCurrentTemplateId(activeCreature);
-
-        const activeFieldInstanceId = getFieldInstanceId(activeCreature);
-
-        const creatureData = this.cardRepository.getCreature(activeTemplateId);
-
-        const attachedEnergy = handlerData.energy.attachedEnergyByInstance[activeFieldInstanceId] as EnergyDictionary | undefined;
-
-        const totalEnergy = Object.values(attachedEnergy ?? {}).reduce((sum: number, count: unknown) => sum + (typeof count === 'number' ? count : 0), 0);
-
-        if (totalEnergy >= creatureData.retreatCost) {
-            // Generate retreat actions for each bench creature (0-based bench indexing)
-            const benchCount = handlerData.field.creatures[currentPlayer].length - 1; // Exclude active
-            for (let benchIndex = 0; benchIndex < benchCount; benchIndex++) {
-                actions.push(new RetreatResponseMessage(benchIndex));
-            }
-        }
-
-        return actions;
+        /*
+         * Offer every bench target and leave the cost to the engine's validation, which every candidate
+         * goes through: the effective retreat cost depends on tools, stadiums and passive effects
+         * (Inflatable Boat, X Speed, Leaf, ...), not only the printed cost.
+         */
+        const benchCount = handlerData.field.creatures[currentPlayer].length - 1;
+        return Array.from({ length: Math.max(0, benchCount) }, (_, benchIndex) => new RetreatResponseMessage(benchIndex));
     }
 
     private generateEnergyActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
@@ -479,15 +448,14 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const allowRepeats: boolean = (pendingSelection as any).allowRepeats ?? false;
         const strippedTargets = availableTargets.map(t => ({ playerId: t.playerId, fieldIndex: t.fieldIndex }));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const { minTargets, maxTargets } = pendingSelection as any as { minTargets?: number, maxTargets?: number };
 
-        if (count === 1) {
-            return strippedTargets.map(t => new SelectTargetResponseMessage([ t ]));
-        }
-
-        const combinations = allowRepeats
-            ? this.generateTargetCombinationsWithRepetition(strippedTargets, count)
-            : this.generateTargetCombinations(strippedTargets, count);
-        return combinations.map(combo => new SelectTargetResponseMessage(combo));
+        return selectionSizes(minTargets ?? count, maxTargets ?? count)
+            .flatMap(size => (allowRepeats
+                ? this.generateTargetCombinationsWithRepetition(strippedTargets, size)
+                : this.generateTargetCombinations(strippedTargets, size)))
+            .map(combo => new SelectTargetResponseMessage(combo));
     }
 
     private generateTargetCombinations(targets: Array<{ playerId: number; fieldIndex: number }>, size: number): Array<Array<{ playerId: number; fieldIndex: number }>> {
@@ -581,7 +549,11 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
             return [];
         }
         const cardIds = cards.map(c => c.templateId);
-        return this.generateCombinations(cardIds, count).map(combo => new SelectCardResponseMessage(combo));
+        // Optional in older engine versions; both default to count.
+        const { minCount, maxCount } = pending as { minCount?: number, maxCount?: number };
+        return selectionSizes(minCount ?? count, Math.min(maxCount ?? count, cardIds.length))
+            .flatMap(size => this.generateCombinations(cardIds, size))
+            .map(combo => new SelectCardResponseMessage(combo));
     }
 
     private generateSelectEnergyActions(handlerData: HandlerData): ResponseMessage[] {
@@ -602,7 +574,9 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
          * carrying the extra energyType field through doesn't affect how combinations are built.
          */
         const targets = options.map(o => ({ playerId: o.playerId, fieldIndex: o.fieldIndex, energyType: o.energyType }));
-        return this.generateTargetCombinations(targets, count).map(combo => new SelectEnergyResponseMessage(combo));
+        return selectionSizes(pending.minCount ?? count, pending.maxCount ?? count)
+            .flatMap(size => this.generateTargetCombinations(targets, size))
+            .map(combo => new SelectEnergyResponseMessage(combo));
     }
 
     private generateSelectChoiceActions(handlerData: HandlerData): ResponseMessage[] {
@@ -661,5 +635,9 @@ export function createPocketTCGDriverFactory(cardRepository: CardRepository): Dr
     // Wrap with automatic deep copy to prevent state mutations
     return withDeepCopyWrapper(baseFactory);
 }
-
         
+
+/** Every selection size from min to max: an "up to N" choice may pick fewer than N, or none when min is 0. */
+function selectionSizes(min: number, max: number): number[] {
+    return Array.from({ length: Math.max(0, max - min + 1) }, (_, i) => min + i);
+}

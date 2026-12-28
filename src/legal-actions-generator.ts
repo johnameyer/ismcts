@@ -2,6 +2,7 @@ import { Message, IndexedControllers } from '@cards-ts/core';
 import { ActionsGenerator } from './adapter-config.js';
 import { GameContext } from './utils/game-context.js';
 import { FrameworkControllers } from './ismcts-types.js';
+import { getActionKey } from './utils/action-key.js';
 
 /**
  * Legal Actions Generator for ISMCTS
@@ -34,7 +35,7 @@ export class LegalActionsGenerator<ResponseMessage extends Message, Controllers 
             console.error('[LegalActionsGenerator] candidateActions types:', candidateActions.map((a: ResponseMessage) => a.type));
         }
 
-        const validated = this.validateActions(candidateActions, currentPlayer, ctx);
+        const validated = this.validateActions(distinctActions(candidateActions), currentPlayer, ctx);
 
         if (process.env.DEBUG_LEGAL_ACTIONS === 'true') {
             console.error('[LegalActionsGenerator] validated count:', validated.length);
@@ -64,4 +65,21 @@ export class LegalActionsGenerator<ResponseMessage extends Message, Controllers 
             }
         });
     }
+}
+
+/*
+ * The same move can be generated more than once: an evolution is offered both as a play-card and as an evolve response,
+ * and two copies of a card in hand give two identical plays. The tree already merges them by action key, but a random
+ * rollout picks uniformly from this list, so a duplicate would be played twice as often as its alternatives.
+ */
+function distinctActions<ResponseMessage extends Message>(actions: ResponseMessage[]): ResponseMessage[] {
+    const seen = new Set<number>();
+    return actions.filter(action => {
+        const key = getActionKey(action);
+        if (seen.has(key)) {
+            return false;
+        }
+        seen.add(key);
+        return true;
+    });
 }

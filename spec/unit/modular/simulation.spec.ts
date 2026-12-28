@@ -849,9 +849,9 @@ describe('Heal Scenario Bug - Simulation Reward Consistency', () => {
 
         /*
          * Simulate multiple times and backprop
-         * P1 attacking 1-HP creature should mostly win
+         * P1 attacking 1-HP creature should mostly win (50 rollouts keep a random miss from failing the test)
          */
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 50; i++) {
             const stateCopy = deepCopyState(createNonWaitingGameStateForMCTS(
                 StateBuilder.combine(
                     StateBuilder.withCreatures(0, 'basic-creature'),
@@ -867,23 +867,23 @@ describe('Heal Scenario Bug - Simulation Reward Consistency', () => {
         }
 
         // Verify node statistics
-        console.log('\n[TEST] After 10 simulations:');
+        console.log('\n[TEST] After 50 simulations:');
         console.log(`  P1-attack node: visits=${p1AttackNode.visits}, totalReward=${p1AttackNode.totalReward}, avg=${(p1AttackNode.totalReward / p1AttackNode.visits).toFixed(4)}`);
         console.log(`  P0-end-turn node: visits=${p0EndTurnNode.visits}, totalReward=${p0EndTurnNode.totalReward}, avg=${(p0EndTurnNode.totalReward / p0EndTurnNode.visits).toFixed(4)}`);
         console.log(`  Root: visits=${root.visits}`);
 
         // P1 attack should have HIGH reward (mostly winning)
-        expect(p1AttackNode.visits).to.equal(10);
+        expect(p1AttackNode.visits).to.equal(50);
         const p1Avg = p1AttackNode.totalReward / p1AttackNode.visits;
         expect(p1Avg).to.be.greaterThan(0.6, 'P1 attacking should mostly win');
 
         // P0 end-turn should have LOW reward (mostly losing after negamax flip)
-        expect(p0EndTurnNode.visits).to.equal(10);
+        expect(p0EndTurnNode.visits).to.equal(50);
         const p0Avg = p0EndTurnNode.totalReward / p0EndTurnNode.visits;
         expect(p0Avg).to.be.lessThan(0.4, 'P0 end-turn should have low score after being attacked at 1 HP (negamax flipped)');
 
         // Root should accumulate visits
-        expect(root.visits).to.equal(10);
+        expect(root.visits).to.equal(50);
     });
 
     /**
