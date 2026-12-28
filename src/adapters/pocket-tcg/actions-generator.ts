@@ -2,7 +2,7 @@ import { HandlerData } from '@cards-ts/pocket-tcg/dist/game-handler.js';
 import { ResponseMessage } from '@cards-ts/pocket-tcg/dist/messages/response-message.js';
 import { CardRepository } from '@cards-ts/pocket-tcg/dist/repository/card-repository.js';
 import { InstancedFieldCard } from '@cards-ts/pocket-tcg/dist/repository/card-types.js';
-import { EnergyDictionary } from '@cards-ts/pocket-tcg/dist/controllers/energy-controller.js';
+import { EnergyController, EnergyDictionary } from '@cards-ts/pocket-tcg/dist/controllers/energy-controller.js';
 import { ControllerState, HandlerChain } from '@cards-ts/core';
 import { Controllers } from '@cards-ts/pocket-tcg/dist/controllers/controllers.js';
 import { GameSetup } from '@cards-ts/pocket-tcg/dist/game-setup.js';
@@ -378,7 +378,7 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
     private generateEnergyActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
 
         // First turn restriction - can't attach energy on absolute first turn
-        if (handlerData.energy.isAbsoluteFirstTurn) {
+        if (EnergyController.isFirstTurnRestricted(handlerData.turnCounter)) {
             return [];
         }
 

@@ -10,7 +10,7 @@ type PartialEnergyDict = Partial<Record<AttachableEnergyType, number>>;
 // Helper function to create empty energy dictionary
 const createEmptyEnergyDict = (): EnergyDictionary => ({
     grass: 0, fire: 0, water: 0, lightning: 0,
-    psychic: 0, fighting: 0, darkness: 0, metal: 0,
+    psychic: 0, fighting: 0, darkness: 0, metal: 0, colorless: 0,
 });
 
 /*
@@ -63,6 +63,7 @@ export class StateBuilder {
             data: [],
             turnCounter: {
                 turnNumber: 2, // Start at turn 2 to avoid first turn restrictions (action phase assumption)
+                playerCount: 2,
             },
             turnState: {
                 shouldEndTurn: false,
@@ -72,6 +73,8 @@ export class StateBuilder {
                 evolvedInstancesThisTurn: [],
                 usedAbilitiesThisTurn: [],
                 pendingSelection: undefined,
+                attackDamageOpen: false,
+                attackDamage: [],
             },
             statusEffects: {
                 activeStatusEffects: [[], []], // No status effects for either player
@@ -86,12 +89,12 @@ export class StateBuilder {
                     [{ fieldInstanceId: 'basic-creature-1', evolutionStack: [{ templateId: 'basic-creature', instanceId: 'basic-creature-1' }], damageTaken: 0, turnLastPlayed: 0 }],
                     [{ fieldInstanceId: 'basic-creature-2', evolutionStack: [{ templateId: 'basic-creature', instanceId: 'basic-creature-2' }], damageTaken: 0, turnLastPlayed: 0 }],
                 ],
+                activeDepartures: [{ type: 'none' }, { type: 'none' }],
             },
             energy: {
                 currentEnergy: [ null, null ],
                 nextEnergy: [ null, null ],
                 availableTypes: [[ 'fire' ], [ 'fire' ]],
-                isAbsoluteFirstTurn: false,
                 attachedEnergyByInstance: {} as Record<string, EnergyDictionary>,
                 discardedEnergy: [ createEmptyEnergyDict(), createEmptyEnergyDict() ],
             },
@@ -112,6 +115,7 @@ export class StateBuilder {
                 activeStadium: undefined,
             },
             random: { mockedSelections: [], mockedSelectionIndex: 0 },
+            cardInstances: { nextInstanceId: 1, created: [] },
         } satisfies ControllerState<Controllers>;
         
         // Apply customization if provided
@@ -147,12 +151,10 @@ export class StateBuilder {
                 state.setup.playersReady = [ false, false ];
                 state.turnCounter.turnNumber = 0;
                 state.field.creatures = [[], []];
-                state.energy.isAbsoluteFirstTurn = true;
             } else if (stateName === 'ACTIONLOOP_IF_NOT_CHECKPENDINGSELECTIONS') {
                 // Action phase state: setup done, have creatures, in game
                 state.setup.playersReady = [ true, true ];
                 state.turnCounter.turnNumber = 2; // Start at turn 2 to avoid first turn restrictions
-                state.energy.isAbsoluteFirstTurn = false;
                 // Ensure creatures exist
                 if (state.field.creatures[0].length === 0) {
                     state.field.creatures = [
@@ -173,10 +175,6 @@ export class StateBuilder {
                         [{ fieldInstanceId: 'basic-creature-2', evolutionStack: [{ templateId: 'basic-creature', instanceId: 'basic-creature-2' }], damageTaken: 0, turnLastPlayed: 0 }],
                     ];
                 }
-            }
-            
-            if (stateName === 'END_GAME') {
-                state.energy.isAbsoluteFirstTurn = true;
             }
         };
     }
@@ -283,9 +281,14 @@ export class StateBuilder {
         };
     }
 
+    /** The engine restricts energy attachment on the opening turn of the game (turn 0) */
     static withFirstTurnRestriction(isFirstTurn: boolean = true) {
         return (state: ControllerState<Controllers>) => {
-            state.energy.isAbsoluteFirstTurn = isFirstTurn;
+            if (isFirstTurn) {
+                state.turnCounter.turnNumber = 0;
+            } else if (state.turnCounter.turnNumber === 0) {
+                state.turnCounter.turnNumber = 2;
+            }
         };
     }
 
