@@ -7,6 +7,7 @@ import { ControllerState, HandlerChain } from '@cards-ts/core';
 import { Controllers } from '@cards-ts/pocket-tcg/dist/controllers/controllers.js';
 import { GameSetup } from '@cards-ts/pocket-tcg/dist/game-setup.js';
 import { gameFactory } from '@cards-ts/pocket-tcg/dist/game-factory.js';
+import { ActionValidator } from '@cards-ts/pocket-tcg/dist/effects/action-validator.js';
 import {
     EvolveResponseMessage,
     AttackResponseMessage,
@@ -23,7 +24,7 @@ import {
     SelectChoiceResponseMessage,
 } from '@cards-ts/pocket-tcg/dist/messages/response/index.js';
 import { isPendingCardSelection, isPendingEnergySelection, isPendingChoiceSelection } from '@cards-ts/pocket-tcg/dist/effects/pending-selection-types.js';
-import { getCurrentInstanceId, getCurrentTemplateId, getFieldInstanceId } from '@cards-ts/pocket-tcg/dist/utils/field-card-utils.js';
+import { getCurrentTemplateId, getFieldInstanceId } from '@cards-ts/pocket-tcg/dist/utils/field-card-utils.js';
 import { ActionsGenerator, DriverFactory, withDeepCopyWrapper } from '../../adapter-config.js';
 
 /**
@@ -317,27 +318,12 @@ export class PocketTCGActionsGenerator implements ActionsGenerator<ResponseMessa
     }
 
     private generateAbilityActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
-        const actions: ResponseMessage[] = [];
-        const activeCreature = handlerData.field.creatures[currentPlayer][0];
-
-        const activeTemplateId = getCurrentTemplateId(activeCreature);
-        const activeInstanceId = getCurrentInstanceId(activeCreature);
-        const creatureData = this.cardRepository.getCreature(activeTemplateId);
-        if (!creatureData.ability) {
-            return actions;
-        }
-
-        const ability = creatureData.ability;
-        // Check if ability can be used (manual trigger and not used this turn)
-        if (ability.trigger.type === 'manual') {
-            const abilityKey = `${activeInstanceId}-0`;
-            const usedThisTurn = handlerData.turnState.usedAbilitiesThisTurn.includes(abilityKey);
-            if (!usedThisTurn) {
-                actions.push(new UseAbilityResponseMessage(0));
-            }
-        }
-
-        return actions;
+        // Any of the player's Pokemon (active or benched) may use its manual ability; the engine's own
+        // check covers the trigger, once-per-turn use and whether the effect can apply.
+        return handlerData.field.creatures[currentPlayer]
+            .map((_creature, position) => position)
+            .filter(position => ActionValidator.canUseAbility(handlerData, this.cardRepository, currentPlayer, position))
+            .map(position => new UseAbilityResponseMessage(position));
     }
 
     private generateRetreatActions(handlerData: HandlerData, currentPlayer: number): ResponseMessage[] {
